@@ -1,70 +1,159 @@
+﻿"""Interactive personal expense tracker with EDA and monthly forecasting."""
+
+from pathlib import Path
+
 import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
 
-# ----------------------------
-# STEP 1: Generate Sample Data
-# ----------------------------
-np.random.seed(42)
+try:
+    from sklearn.linear_model import LinearRegression
+except ImportError:
+    LinearRegression = None
 
-categories = ["Food", "Travel", "Shopping", "Bills", "Entertainment"]
 
-data = pd.DataFrame({
-    "date": pd.date_range(start="2024-01-01", periods=100),
-    "category": np.random.choice(categories, 100),
-    "amount": np.random.randint(100, 5000, 100)
-})
+SCRIPT_DIR = Path(__file__).resolve().parent
+DATA_FILE = SCRIPT_DIR / "expense_tracker" / "expenses.csv"
+if not DATA_FILE.parent.exists():
+    DATA_FILE = SCRIPT_DIR / "expenses.csv"
+CATEGORIES = (
+    "Food",
+    "Travel",
+    "Shopping",
+    "Bills",
+    "Entertainment",
+    "Health",
+    "Other",
+)
+COLUMNS = ["date", "category", "amount"]
 
-# Save dataset (so you can show it in repo)
-data.to_csv("expenses.csv", index=False)
 
-print("\n Sample Data:")
-print(data.head())
+def load_expenses():
+    """Load saved expenses, or return an empty table with the expected columns."""
+    if not DATA_FILE.exists():
+        return pd.DataFrame(columns=COLUMNS)
 
-# ----------------------------
-# STEP 2: Basic Analysis
-# ----------------------------
-print("\n Total Spending:", data["amount"].sum())
+    try:
+        expenses = pd.read_csv(DATA_FILE)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError) as error:
+        raise ValueError(f"Could not read {DATA_FILE}: {error}") from error
 
-category_spending = data.groupby("category")["amount"].sum()
-print("\n Spending by Category:\n", category_spending)
+    missing = set(COLUMNS) - set(expenses.columns)
+    if missing:
+        raise ValueError(
+            f"{DATA_FILE} is missing required columns: {', '.join(sorted(missing))}"
+        )
 
-# ----------------------------
-# STEP 3: Monthly Trend
-# ----------------------------
-data["month"] = data["date"].dt.to_period("M")
+    expenses = expenses[COLUMNS].copy()
+    expenses["date"] = pd.to_datetime(expenses["date"], errors="coerce")
+    expenses["amount"] = pd.to_numeric(expenses["amount"], errors="coerce")
+    expenses["category"] = expenses["category"].astype("string").str.strip()
+    expenses = expenses.dropna(subset=COLUMNS)
+    return expenses[expenses["amount"] > 0]
 
-monthly_spending = data.groupby("month")["amount"].sum()
 
-print("\n Monthly Spending:\n", monthly_spending)
+def collect_expenses(expenses):
+    """Prompt for expenses and append valid entries to the saved CSV."""
+    print("\nEnter expenses. Leave the date blank to finish.")
+    print("Date format: YYYY-MM-DD. Categories:", ", ".join(CATEGORIES))
 
-# ----------------------------
-# STEP 4: Visualization
-# ----------------------------
-plt.figure()
-category_spending.plot(kind="bar")
-plt.title("Spending by Category")
-plt.xlabel("Category")
-plt.ylabel("Amount")
-plt.xticks(rotation=45)
-plt.tight_layout()
-plt.savefig("category_spending.png")
+    while True:
+        date_text = input("\nDate (YYYY-MM-DD, blank to finish): ").strip()
+        if not date_text:
+            break
 
-plt.figure()
-monthly_spending.plot(kind="line")
-plt.title("Monthly Spending Trend")
-plt.xlabel("Month")
-plt.ylabel("Amount")
-plt.tight_layout()
-plt.savefig("monthly_trend.png")
+        try:
+            expense_date = pd.to_datetime(
+                date_text, format="%Y-%m-%d", errors="raise"
+            )
+        except ValueError:
+            print("Please enter a valid date in YYYY-MM-DD format.")
+            continue
 
-print("\n Charts saved as images.")
+        category = input("Category: ").strip().title()
+        if not category:
+            print("Category cannot be blank.")
+            continue
 
-# ----------------------------
-# STEP 5: Insights (Basic)
-# ----------------------------
-top_category = category_spending.idxmax()
-print(f"\n Highest spending category: {top_category}")
+        try:
+            amount = float(input("Amount: ").strip().replace(",", ""))
+        except ValueError:
+            print("Please enter a numeric amount.")
+            continue
+        if not pd.notna(amount) or amount <= 0:
+            print("Amount must be greater than zero.")
+            continue
 
-avg_spending = data["amount"].mean()
-print(f" Average expense: {avg_spending:.2f}")
+        expenses.loc[len(expenses)] = [expense_date, category, amount]
+        print(f"Added {category}: {amount:.2f} on {expense_date:%Y-%m-%d}.")
+
+    if not expenses.empty:
+        DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+        saved = expenses.copy()
+        saved["date"] = saved["date"].dt.strftime("%Y-%m-%d")
+        saved.to_csv(DATA_FILE, index=False)
+        print(f"\nSaved {len(expenses)} expense(s) to {DATA_FILE}.")
+    return expenses
+
+
+def run_eda(expenses):
+    """Print descriptive statistics and grouped spending summaries."""
+    if expenses.empty:
+        print("\nNo expenses available for analysis yet.")
+        return None
+
+    data = expenses.copy()
+    data["month"] = data["date"].dt.to_period("M")
+    category_totals = data.groupby("category")["amount"].sum().sort_values(
+        ascending=False
+    )
+    monthly_totals = data.groupby("month")["amount"].sum().sort_index()
+
+    print("\n--- Basic EDA ---")
+    print(f"Number of expenses: {len(data)}")
+    print(f"Date range: {data['date'].min():%Y-%m-%d} to {data['date'].max():%Y-%m-%d}")
+    print(f"Total spending: {data['amount'].sum():.2f}")
+    print(f"Average expense: {data['amount'].mean():.2f}")
+    print(f"Median expense: {data['amount'].median():.2f}")
+    print("\nAmount summary:")
+    print(data["amount"].describe().round(2).to_string())
+    print("\nSpending by category:")
+    print(category_totals.round(2).to_string())
+    print("\nSpending by month:")
+    print(monthly_totals.round(2).to_string())
+    print(f"\nHighest spending category: {category_totals.idxmax()}")
+    return monthly_totals
+
+
+def forecast_next_month(monthly_totals):
+    """Fit a linear-regression trend to monthly totals and forecast one month ahead."""
+    if LinearRegression is None:
+        print("\nMonthly forecast skipped: install scikit-learn to use the ML model.")
+        return
+    if monthly_totals is None or len(monthly_totals) < 3:
+        print("\nMonthly forecast needs at least 3 months of expense history.")
+        return
+
+    values = monthly_totals.to_numpy(dtype=float)
+    model = LinearRegression()
+    model.fit([[index] for index in range(len(values))], values)
+    prediction = max(0.0, float(model.predict([[len(values)]])[0]))
+
+    print("\n--- ML Forecast ---")
+    print("Model: Linear Regression on monthly total spending")
+    print(f"Estimated spending next month: {prediction:.2f}")
+    print("This is a trend estimate based on recorded monthly totals.")
+
+
+def main():
+    try:
+        expenses = load_expenses()
+    except ValueError as error:
+        print(error)
+        return
+
+    print("Personal Expense Tracker")
+    expenses = collect_expenses(expenses)
+    forecast_next_month(run_eda(expenses))
+
+
+if __name__ == "__main__":
+    main()
