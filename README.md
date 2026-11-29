@@ -1,55 +1,53 @@
 ﻿# Personal Expense Tracker
 
-A Streamlit app for recording personal expenses and reviewing spending patterns. Expense entry, summaries, charts, and a monthly spending estimate are available from one dashboard.
+A Streamlit app for recording expenses and reviewing a clear transaction history.
 
 ## Features
 
-- Add expenses with a date, category, and amount.
-- Save entries automatically to a CSV file; no manual CSV editing is needed.
-- Review total, average, and median spending, plus spending by category and month.
-- Filter the dashboard by category and inspect or download matching entries.
-- View a next-month spending estimate from a Linear Regression trend when at least three months of data are available.
-- Run the same expense entry and summary workflow from the command line.
+- Add expenses with a date, category, amount, and optional description.
+- Review totals, transaction count, average, and largest expense for a selected period.
+- Filter by date range, category, or description.
+- Correct or delete transactions.
+- Review category totals, transaction counts, and shares as numbers.
+- Download the filtered transactions as CSV.
+- See a monthly spending estimate when at least three months of expense history is available.
 
-## Requirements
+## Requirements and setup
 
-Python 3.11 or later is recommended. Install the dependencies from the project requirements file:
+Python 3.11 or later is recommended.
 
 ```powershell
 py -m pip install -r expense_tracker/requirements.txt
 ```
 
-## Start the Streamlit dashboard
+## Run the dashboard
 
-From the project root, run:
+From the project root:
 
 ```powershell
 py -m streamlit run streamlit_app.py
 ```
 
-Streamlit prints the local dashboard address in the terminal and usually opens it in your browser. Add entries from the sidebar form; the dashboard refreshes after saving.
-
-## Data and reports
-
-The dashboard and command-line program use `expense_tracker/expenses.csv`. The app creates the file when saving the first expense. Keep a copy of this file if you want to back up your expense history.
-
-The category and monthly charts are drawn in the Streamlit dashboard. The forecast fits Linear Regression to historical monthly totals and extrapolates one month ahead; it is a simple trend estimate, not a budget guarantee.
-
-## Command-line version
-
-To enter expenses and print the summaries in a terminal instead, run:
+## Run the command-line version
 
 ```powershell
 py expense_tracker.py
 ```
 
-Enter each date as `YYYY-MM-DD`. Leave the date prompt blank when finished.
+## Expense data
+
+The app saves entries locally in expense_tracker/expenses.csv. The CSV is ignored by Git so personal expense records are not pushed to the repository. If the file is missing, it is created the first time an expense is saved.
+
+## Monthly estimate
+
+The app sums expenses by calendar month and uses Linear Regression on the monthly totals to estimate the next month. It uses each month's actual calendar position, so gaps in the recorded dates are respected. At least three months with recorded expenses are needed. The estimate is a rough planning reference, not a guaranteed budget.
 
 ## Project files
 
 ```text
-streamlit_app.py                 Streamlit user interface
-expense_tracker.py               Data loading, entry, EDA, and forecast functions
-expense_tracker/expenses.csv     Saved expense records
+streamlit_app.py                 Streamlit interface
+expense_tracker.py               Data loading, EDA, and forecast functions
+expense_tracker/expenses.csv     Local expense records (ignored by Git)
 expense_tracker/requirements.txt  Python dependencies
+.gitignore                       Local data, cache, and generated-file rules
 ```

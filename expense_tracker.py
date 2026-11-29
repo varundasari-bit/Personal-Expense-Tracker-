@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 try:
@@ -23,11 +24,12 @@ CATEGORIES = (
     "Health",
     "Other",
 )
-COLUMNS = ["date", "category", "amount"]
+COLUMNS = ["date", "description", "category", "amount"]
+REQUIRED_COLUMNS = ["date", "category", "amount"]
 
 
 def load_expenses():
-    """Load saved expenses, or return an empty table with the expected columns."""
+    """Load saved expenses, adding a blank description for older CSV files."""
     if not DATA_FILE.exists():
         return pd.DataFrame(columns=COLUMNS)
 
@@ -36,18 +38,24 @@ def load_expenses():
     except (pd.errors.EmptyDataError, pd.errors.ParserError) as error:
         raise ValueError(f"Could not read {DATA_FILE}: {error}") from error
 
-    missing = set(COLUMNS) - set(expenses.columns)
+    missing = set(REQUIRED_COLUMNS) - set(expenses.columns)
     if missing:
         raise ValueError(
             f"{DATA_FILE} is missing required columns: {', '.join(sorted(missing))}"
         )
 
+    if "description" not in expenses.columns:
+        expenses["description"] = ""
+
     expenses = expenses[COLUMNS].copy()
     expenses["date"] = pd.to_datetime(expenses["date"], errors="coerce")
     expenses["amount"] = pd.to_numeric(expenses["amount"], errors="coerce")
     expenses["category"] = expenses["category"].astype("string").str.strip()
-    expenses = expenses.dropna(subset=COLUMNS)
-    return expenses[expenses["amount"] > 0]
+    expenses["description"] = (
+        expenses["description"].fillna("").astype("string").str.strip()
+    )
+    expenses = expenses.dropna(subset=REQUIRED_COLUMNS)
+    return expenses[expenses["amount"] > 0].reset_index(drop=True)
 
 
 def collect_expenses(expenses):
@@ -68,6 +76,11 @@ def collect_expenses(expenses):
             print("Please enter a valid date in YYYY-MM-DD format.")
             continue
 
+        description = input("What was it for? ").strip()
+        if not description:
+            print("Please enter a short description, such as lunch or groceries.")
+            continue
+
         category = input("Category: ").strip().title()
         if not category:
             print("Category cannot be blank.")
@@ -82,8 +95,13 @@ def collect_expenses(expenses):
             print("Amount must be greater than zero.")
             continue
 
-        expenses.loc[len(expenses)] = [expense_date, category, amount]
-        print(f"Added {category}: {amount:.2f} on {expense_date:%Y-%m-%d}.")
+        expenses.loc[len(expenses)] = [
+            expense_date,
+            description,
+            category,
+            amount,
+        ]
+        print(f"Added {description}: ₹{amount:,.2f} on {expense_date:%Y-%m-%d}.")
 
     if not expenses.empty:
         DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -110,9 +128,9 @@ def run_eda(expenses):
     print("\n--- Basic EDA ---")
     print(f"Number of expenses: {len(data)}")
     print(f"Date range: {data['date'].min():%Y-%m-%d} to {data['date'].max():%Y-%m-%d}")
-    print(f"Total spending: {data['amount'].sum():.2f}")
-    print(f"Average expense: {data['amount'].mean():.2f}")
-    print(f"Median expense: {data['amount'].median():.2f}")
+    print(f"Total spending: ₹{data['amount'].sum():,.2f}")
+    print(f"Average expense: ₹{data['amount'].mean():,.2f}")
+    print(f"Median expense: ₹{data['amount'].median():,.2f}")
     print("\nAmount summary:")
     print(data["amount"].describe().round(2).to_string())
     print("\nSpending by category:")
@@ -124,25 +142,37 @@ def run_eda(expenses):
 
 
 def forecast_next_month(monthly_totals):
-    """Fit a linear-regression trend to monthly totals and forecast one month ahead."""
+    """Predict next month's spending from calendar-month totals."""
     if LinearRegression is None:
-        print("\nMonthly forecast skipped: install scikit-learn to use the ML model.")
+        print("\nMonthly estimate skipped: install scikit-learn to use the model.")
         return
-    if monthly_totals is None or len(monthly_totals) < 3:
-        print("\nMonthly forecast needs at least 3 months of expense history.")
+    if monthly_totals is None or monthly_totals.empty:
+        print("\nNo monthly spending history is available.")
         return
 
-    values = monthly_totals.to_numpy(dtype=float)
+    current_month = pd.Timestamp.today().to_period("M")
+    observed = monthly_totals.loc[monthly_totals.index <= current_month]
+    if len(observed) < 3:
+        print("\nMonthly estimate needs at least 3 recorded months.")
+        return
+
+    month_numbers = [month.ordinal for month in observed.index]
+    values = observed.to_numpy(dtype=float)
     model = LinearRegression()
-    model.fit([[index] for index in range(len(values))], values)
-    prediction = max(0.0, float(model.predict([[len(values)]])[0]))
+    model.fit(
+        [[month] for month in month_numbers],
+        np.log1p(values),
+    )
+    prediction = float(
+        np.expm1(model.predict([[(current_month + 1).ordinal]])[0])
+    )
 
-    print("\n--- ML Forecast ---")
-    print("Model: Linear Regression on monthly total spending")
-    print(f"Estimated spending next month: {prediction:.2f}")
-    print("This is a trend estimate based on recorded monthly totals.")
+    if not np.isfinite(prediction) or prediction <= 0:
+        print("\nA positive monthly estimate is not available from this trend.")
+        return
 
-
+    print("\n--- Monthly Estimate ---")
+    print(f"Estimated spending next month: ₹{prediction:,.2f}")
 def main():
     try:
         expenses = load_expenses()
@@ -157,3 +187,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
