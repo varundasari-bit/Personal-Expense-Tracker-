@@ -23,6 +23,7 @@ htmlcov/
 
 # Local expense records
 expense_tracker/expenses.csv
+expense_tracker/savings.csv
 
 # Generated charts and reports
 expense_tracker/reports/
